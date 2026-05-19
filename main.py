@@ -61,7 +61,7 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
     # get today's date as YYYYMMDD (no dashes)
     today = str(pd.to_datetime("today").normalize()).split(" ")[0].replace('-', '')
     # normall set timedelta=0, but if need be for testing purposes you can set to some time in the past
-    yesterday = str(pd.to_datetime("today").normalize() - pd.Timedelta(days=2)).split(" ")[0].replace('-', '')
+    yesterday = str(pd.to_datetime("today").normalize() - pd.Timedelta(days=5)).split(" ")[0].replace('-', '')
     today = yesterday
     news_dist = stats.lognorm(s=0.870663, loc=0, scale=32.7338)
     country_code = question_id.split('_')[0]
@@ -162,21 +162,32 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
 
             
             # STEP 3: ANSWER QUESTION
-            second_prompt = generate_question(question_id, initial=False)
-            answer, citations = send_message_cohere_rag(second_prompt, conversation, collected_articles)
-            panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = answer
+            # second_prompt = generate_question(question_id, initial=False)
+            prompt_news = f"You will now be presented with a number of articles that you have read this week. Embodying your persona entirely, interpret these articles in light of the question that has been asked. Consider your previous thought process, and whether any of the information in these articles would change your mind. It is equally likely that none of these articles will change your mind and that they might not be related to the question whatsoever. Respond with a 300-600 interpretation of these articles and how they do or don't relate to the question."
+            answer, citations = send_message_cohere_rag(prompt_news, conversation, collected_articles)
+            panel.loc[panel.cell_id == persona.cell_id, f"{today}_newsint"] = answer
             # store citations and links 
             panel.loc[panel.cell_id == persona.cell_id, f"{today}_citations"] = str(citations)
             article_urls = sampled_articles["DocumentIdentifier"].tolist()
             panel.loc[panel.cell_id == persona.cell_id, f"{today}_article_urls"] = str(article_urls)
 
+            # Add the news interpretation to conversation before answering the final question
+            conversation.extend(
+                [
+                    {"role": "user", "content": prompt_news},
+                    {"role": "assistant", "content": answer},
+                ]
+            )
+
         else: # does not read news (p = 1 - effort)
             print(f"{persona.cell_id} did not read any news.")
             # STEP 2.N: RETRIEVE PREVIOUSLY FORMED JUDGEMENT and 3 ANSWER QUESTION
-            second_prompt = generate_question(question_id, initial=False)
-            second_response = send_message(second_prompt, conversation=conversation)
-            # save the response in the dataframe
-            panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = second_response
+        
+        # STEP 4: ANSWER THE FINAL QUESTION
+        second_prompt = generate_question(question_id, initial=False)
+        second_response = send_message(second_prompt, conversation=conversation)
+        # save the response in the dataframe
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = second_response
 
     panel.to_csv(f"data/panels/{country_code}_{today}_results.csv", index=False)
     news_df.to_csv(gdelt_path, index=False)   
