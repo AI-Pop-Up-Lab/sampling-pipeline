@@ -1,6 +1,8 @@
 import time
 import pandas as pd
-from chat import *
+from pathlib import Path
+
+from chat import send_message
 
 try:
     from tqdm import tqdm
@@ -56,33 +58,36 @@ def system_prompt(row):
     )
 
 
-# Load or resume from checkpoint
-from pathlib import Path
+def main():
+    # Load or resume from checkpoint
+    checkpoint_path = Path('data/panels/sweden_panel_active.csv').resolve()
+    source_path = Path('data/panels/sweden_panel.csv').resolve()
 
-checkpoint_path = Path('data/panels/sweden_panel_active.csv').resolve()
-source_path = Path('data/panels/sweden_panel.csv').resolve()
+    if checkpoint_path.exists():
+        panel = pd.read_csv(checkpoint_path)
+        already_filled = panel['biography'].notna().sum()
+        print(f"Resuming from checkpoint: {already_filled}/{len(panel)} biographies already filled")
+    else:
+        panel = pd.read_csv(source_path)
+        if 'biography' not in panel.columns:
+            panel['biography'] = None
+        print(f"Starting fresh with {len(panel)} records")
 
-if checkpoint_path.exists():
-    panel = pd.read_csv(checkpoint_path)
-    already_filled = panel['biography'].notna().sum()
-    print(f"Resuming from checkpoint: {already_filled}/{len(panel)} biographies already filled")
-else:
-    panel = pd.read_csv(source_path)
-    if 'biography' not in panel.columns:
-        panel['biography'] = None
-    print(f"Starting fresh with {len(panel)} records")
+    country = 'Sweden'
+    checkpoint_path_str = str(checkpoint_path)
 
-country = 'Sweden'
-checkpoint_path = str(checkpoint_path)  # Convert Path object to string for pandas
+    try:
+        result = populate_panel(panel, country, delay_seconds=0.01, checkpoint_path=checkpoint_path_str)
+    except Exception as exc:
+        panel.to_csv(checkpoint_path_str, index=False)
+        print(f"Stopped early due to error: {exc}")
+        print(f"Progress saved to {checkpoint_path_str}")
+        raise
+    else:
+        result.to_csv(checkpoint_path_str, index=False)
+        print(f"Completed. Results saved to {checkpoint_path_str}")
+        print(result)
 
-try:
-    result = populate_panel(panel, country, delay_seconds=1.0, checkpoint_path=checkpoint_path)
-except Exception as exc:
-    panel.to_csv(checkpoint_path, index=False)
-    print(f"Stopped early due to error: {exc}")
-    print(f"Progress saved to {checkpoint_path}")
-    raise
-else:
-    result.to_csv(checkpoint_path, index=False)
-    print(f"Completed. Results saved to {checkpoint_path}")
-    print(result)
+
+if __name__ == "__main__":
+    main()

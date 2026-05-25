@@ -47,6 +47,7 @@ import time
 from pathlib import Path
 
 import scipy.stats as stats
+from modules.biography import populate_panel
 from modules.news import download_weekly_news, fetch_article
 from tqdm import tqdm
 import random
@@ -97,6 +98,57 @@ def _archive_retired_panelists(retired_rows, retired_path):
 
 def _snapshot_path(country_code, panel_date, snapshots_dir):
     return snapshots_dir / f"{country_code}_{panel_date}_snapshots.csv"
+
+
+def _clear_wave_columns(panel_df):
+    wave_columns = [
+        column_name
+        for column_name in panel_df.columns
+        if len(column_name) >= 9 and column_name[:8].isdigit() and column_name[8] == "_"
+    ]
+    for column_name in wave_columns:
+        panel_df[column_name] = pd.NA
+    return panel_df
+
+
+def _country_name(country_code):
+    return {
+        "se": "Sweden",
+        "nl": "Netherlands",
+        "dk": "Denmark",
+    }.get(country_code, country_code.upper())
+
+
+def _build_replacement_panelists(panel_name, country_code, active_columns, excluded_ids, replacement_count, panel_date):
+    if replacement_count <= 0:
+        return pd.DataFrame(columns=active_columns)
+
+    source_path = Path(f"data/panels/{panel_name}.csv")
+    if not source_path.exists():
+        return pd.DataFrame(columns=active_columns)
+
+    source_panel = pd.read_csv(source_path)
+    replacement_pool = source_panel.copy()
+    if "cell_id" in replacement_pool.columns:
+        replacement_pool = replacement_pool[~replacement_pool["cell_id"].isin(excluded_ids)]
+
+    if replacement_pool.empty:
+        return pd.DataFrame(columns=active_columns)
+
+    sample_size = min(replacement_count, len(replacement_pool))
+    replacement_pool = replacement_pool.sample(n=sample_size, random_state=int(panel_date)).copy()
+    if "biography" not in replacement_pool.columns:
+        replacement_pool["biography"] = pd.NA
+
+    replacement_pool = populate_panel(
+        replacement_pool,
+        _country_name(country_code),
+        delay_seconds=0.01,
+        checkpoint_path=str(Path("data/panels/snapshots") / f"{country_code}_{panel_date}_replacement_bios.csv"),
+    )
+    replacement_pool = replacement_pool.reindex(columns=active_columns, fill_value=pd.NA)
+    replacement_pool = _clear_wave_columns(replacement_pool)
+    return replacement_pool
 
 
 def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
@@ -265,15 +317,29 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         attrition_count = 1
 
     if attrition_count > 0:
+        active_ids = set(panel_df["cell_id"]) if "cell_id" in panel_df.columns else set()
         retired_indices = panel_df.sample(n=min(attrition_count, len(panel_df)), random_state=int(panel_date)).index
         retired_rows = panel_df.loc[retired_indices].copy()
         retired_rows["retired_at"] = panel_date
 
-    panel_df.to_csv(snapshot_path, index=False)
-
     if attrition_count > 0:
         panel_df = panel_df.drop(index=retired_indices).reset_index(drop=True)
         _archive_retired_panelists(retired_rows, retired_path)
+
+        replacement_rows = _build_replacement_panelists(
+            panel,
+            country_code,
+            panel_df.columns,
+            active_ids.union(set(retired_rows["cell_id"])) if "cell_id" in retired_rows.columns else active_ids,
+            replacement_count=len(retired_rows),
+            panel_date=panel_date,
+        )
+        if not replacement_rows.empty:
+            panel_df = pd.concat([panel_df, replacement_rows], ignore_index=True)
+            if "cell_id" in panel_df.columns:
+                panel_df = panel_df.drop_duplicates(subset=["cell_id"], keep="first").reset_index(drop=True)
+
+    panel_df.to_csv(snapshot_path, index=False)
 
     _save_progress(panel_df, active_path)
     news_df.to_csv(gdelt_path, index=False)   
