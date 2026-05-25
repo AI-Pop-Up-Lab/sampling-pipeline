@@ -60,8 +60,8 @@ def system_prompt(row):
 
 def main():
     # Load or resume from checkpoint
-    checkpoint_path = Path('data/panels/sweden_panel_active.csv').resolve()
-    source_path = Path('data/panels/sweden_panel.csv').resolve()
+    checkpoint_path = Path('data/panels/denmark_panel_active.csv').resolve()
+    source_path = Path('data/panels/denmark_panel.csv').resolve()
 
     if checkpoint_path.exists():
         panel = pd.read_csv(checkpoint_path)
@@ -73,11 +73,11 @@ def main():
             panel['biography'] = None
         print(f"Starting fresh with {len(panel)} records")
 
-    country = 'Sweden'
+    country = 'Denmark'
     checkpoint_path_str = str(checkpoint_path)
 
     try:
-        result = populate_panel(panel, country, delay_seconds=0.01, checkpoint_path=checkpoint_path_str)
+        result = populate_panel(panel, country, delay_seconds=0.001, checkpoint_path=checkpoint_path_str)
     except Exception as exc:
         panel.to_csv(checkpoint_path_str, index=False)
         print(f"Stopped early due to error: {exc}")
