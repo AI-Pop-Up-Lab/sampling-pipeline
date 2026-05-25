@@ -217,7 +217,7 @@ def fetch_article(url: str) -> dict[str, str | None]:
 # ── Main ───────────────────────────────────────────────────────────────────────
 def main() -> None:
     # download_weekly_news("2026-05-04", "2026-05-10", domain=".se")
-    print(fetch_article("https://www.dn.se/direkt/2026-05-07/barn-fran-13-ar-kan-overvakas-elektroniskt/"))
+    print(fetch_article("https://nos.nl/artikel/2566042-schuimalarm-aan-de-kust-blijf-4-en-5-mei-uit-het-water"))
 
 
 if __name__ == "__main__":

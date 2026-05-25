@@ -59,8 +59,8 @@ def system_prompt(row):
 # Load or resume from checkpoint
 from pathlib import Path
 
-checkpoint_path = Path('data/panels/sweden_panel_with_bios.csv').resolve()
-source_path = Path('data/panels/sweden_panel.csv').resolve()
+checkpoint_path = Path('data/panels/nl_panel_validation_with_bios.csv').resolve()
+source_path = Path('data/panels/nl_panel_validation.csv').resolve()
 
 if checkpoint_path.exists():
     panel = pd.read_csv(checkpoint_path)
@@ -72,7 +72,7 @@ else:
         panel['biography'] = None
     print(f"Starting fresh with {len(panel)} records")
 
-country = 'Sweden'
+country = 'Netherlands'
 checkpoint_path = str(checkpoint_path)  # Convert Path object to string for pandas
 
 try:

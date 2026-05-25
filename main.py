@@ -59,7 +59,9 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         attrition_rate (float): The percentage of the panel that will be regenerated 
         effort (float): The expected effort that determines whether a respondent will read the news. Value between 0 and 1. Higher values means higher likelihood to read news."""
     # get today's date as YYYYMMDD (no dashes)
-    today = str(pd.to_datetime("today").normalize()).split(" ")[0].replace('-', '')
+    # today = 2026-04-18
+    # today = str(pd.to_datetime("today").normalize()).split(" ")[0].replace('-', '')
+    today = pd.to_datetime("2026-04-30").strftime("%Y%m%d")
     # normall set timedelta=0, but if need be for testing purposes you can set to some time in the past
     yesterday = str(pd.to_datetime("today").normalize() - pd.Timedelta(days=5)).split(" ")[0].replace('-', '')
     today = yesterday
@@ -72,30 +74,36 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
     # STEP 0: LOAD PANEL & DATA (incl. GDELT list)
     panel = pd.read_csv(f"data/panels/{panel}.csv")
     gdelt_path = Path(f"data/gdelt/{country_code}_{today}.csv")
+    results_path = Path(f"data/panels/{country_code}_{today}_results.csv")
     # check if data/gdelt has a file that contains today's date and the country code
     gdelt_files = [f for f in os.listdir("data/gdelt") if f.endswith(".csv") and country_code in f and today in f]
-    if gdelt_files:
-        gdelt_path = Path(f"data/gdelt/{gdelt_files[0]}")
-        news_df = pd.read_csv(gdelt_path)
-    else:
-        news_df = download_weekly_news(
-            start_date=pd.to_datetime("today") - pd.Timedelta(days=7),
-            end_date=pd.to_datetime("today"),
-            domain=f".{country_code}",
-            save_csv=False,
-        )
+    news_df = pd.read_csv('data/gdelt/gdelt_gkg_nl_sources_20260411_20260430.csv')
+    # if gdelt_files:
+    #     gdelt_path = Path(f"data/gdelt/{gdelt_files[0]}")
+        
+    # else:
+    #     news_df = download_weekly_news(
+    #         start_date=pd.to_datetime("2026-04-11"),
+    #         end_date=pd.to_datetime("2026-04-30"),
+    #         domain=f".{country_code}",
+    #         save_csv=True,
+    #     )
 
-    if news_df is None:
-        print(f"No news dataframe available for {country_code}.")
-        return None
+    # if news_df is None:
+    #     print(f"No news dataframe available for {country_code}.")
+    #     return None
 
     for column_name in ["title", "authors", "text"]:
         if column_name not in news_df.columns:
             news_df[column_name] = pd.NA
 
+    def save_checkpoint():
+        panel.to_csv(results_path, index=False)
+        news_df.to_csv(gdelt_path, index=False)
+
     # ENTER SURVEY LOOP
-    panel = panel.sample(10)
-    for persona in tqdm(panel.itertuples(), total=len(panel), desc="Surveying panel"):
+    # panel = panel.sample(10)
+    for index, persona in enumerate(tqdm(panel.itertuples(), total=len(panel), desc="Surveying panel"), start=1):
         # STEP 1: INTERPRET QUESTION & GENERATE THOUGHT PROCESS
         system_prompt = str(persona.biography)
         conversation = [{"role": "system", "content": system_prompt}]
@@ -120,6 +128,9 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
             # STEP 2.Y: SAMPLE NEWS AND INTERPRET 
             news_read = random.randint(0, 120)*5/20 # 0, 120 represents minutes a day spent reading news, 5 is days a week, 20 is minutes per article
             readable_news = news_df.copy()
+            # readable news is news that is before the date of the survey ('date' column in persona)
+            readable_news = readable_news[pd.to_datetime(readable_news['DATE']) <= pd.to_datetime(persona.date)]
+
             readable_news["SourceCommonName"] = readable_news["SourceCommonName"].fillna("").str.lower()
             readable_news["tone_activity"] = pd.to_numeric(readable_news["tone_activity"], errors="coerce").fillna(0)
             readable_news = readable_news[readable_news["SourceCommonName"] == source_common_name]
@@ -189,8 +200,10 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         # save the response in the dataframe
         panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = second_response
 
-    panel.to_csv(f"data/panels/{country_code}_{today}_results.csv", index=False)
-    news_df.to_csv(gdelt_path, index=False)   
+        if index % 5 == 0:
+            save_checkpoint()
+
+    save_checkpoint()
     # STEP 4: POST-STRATIFICATION
     # STEP 5: ATTRITION AND REPLACEMENT
 
@@ -199,5 +212,5 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
 
 
 
-run_survey("se_ge_1", "sweden_panel_40")
+run_survey("nl_validation_1", "nl_panel_validation_with_bios", attrition_rate=0.1, effort=0.5)
 
