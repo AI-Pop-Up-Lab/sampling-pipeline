@@ -97,6 +97,20 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         if column_name not in news_df.columns:
             news_df[column_name] = pd.NA
 
+    # prepare chat trace columns so each prompt/response is saved per persona
+    chat_cols = [
+        f"{today}_system",
+        f"{today}_first_prompt",
+        f"{today}_first_response",
+        f"{today}_prompt_news",
+        f"{today}_news_answer",
+        f"{today}_final_prompt",
+        f"{today}_final_response",
+    ]
+    for c in chat_cols:
+        if c not in panel.columns:
+            panel[c] = pd.NA
+
     def save_checkpoint():
         panel.to_csv(results_path, index=False)
         news_df.to_csv(gdelt_path, index=False)
@@ -106,9 +120,12 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
     for index, persona in enumerate(tqdm(panel.itertuples(), total=len(panel), desc="Surveying panel"), start=1):
         # STEP 1: INTERPRET QUESTION & GENERATE THOUGHT PROCESS
         system_prompt = str(persona.biography)
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_system"] = system_prompt
         conversation = [{"role": "system", "content": system_prompt}]
         first_prompt = generate_question(question_id, initial=True)
         first_response = send_message(first_prompt, conversation=conversation)
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_first_prompt"] = first_prompt
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_first_response"] = first_response
 
         conversation.extend(
             [
@@ -177,6 +194,8 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
             prompt_news = f"You will now be presented with a number of articles that you have read this week. Embodying your persona entirely, interpret these articles in light of the question that has been asked. Consider your previous thought process, and whether any of the information in these articles would change your mind. It is equally likely that none of these articles will change your mind and that they might not be related to the question whatsoever. Respond with a 300-600 interpretation of these articles and how they do or don't relate to the question."
             answer, citations = send_message_cohere_rag(prompt_news, conversation, collected_articles)
             panel.loc[panel.cell_id == persona.cell_id, f"{today}_newsint"] = answer
+            panel.loc[panel.cell_id == persona.cell_id, f"{today}_prompt_news"] = prompt_news
+            panel.loc[panel.cell_id == persona.cell_id, f"{today}_news_answer"] = answer
             # store citations and links 
             panel.loc[panel.cell_id == persona.cell_id, f"{today}_citations"] = str(citations)
             article_urls = sampled_articles["DocumentIdentifier"].tolist()
@@ -199,6 +218,8 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         second_response = send_message(second_prompt, conversation=conversation)
         # save the response in the dataframe
         panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = second_response
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_final_prompt"] = second_prompt
+        panel.loc[panel.cell_id == persona.cell_id, f"{today}_final_response"] = second_response
 
         if index % 5 == 0:
             save_checkpoint()

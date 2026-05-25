@@ -8,7 +8,7 @@ except Exception:
     def tqdm(iterable, total=None):
         return iterable
 
-def populate_panel(panel, country, delay_seconds: float = 1.0, checkpoint_path: str = 'data/panels/sweden_panel_with_bios.csv'):
+def populate_panel(panel, country, delay_seconds: float = 1.0, checkpoint_path: str = 'data/panels/netherlands_panel_with_bios.csv'):
     # input: pd dataframe; output: pd dataframe
     # each panelist contains columns: age, gender, municipality, education_level
     # this function populates each panelist with a generated biography
