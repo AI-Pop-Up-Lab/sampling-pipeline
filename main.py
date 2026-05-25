@@ -51,36 +51,83 @@ from modules.news import download_weekly_news, fetch_article
 from tqdm import tqdm
 import random
 
-def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
+
+CHECKPOINT_INTERVAL = 10
+
+
+def _panel_paths(country_code):
+    base_dir = Path("data/panels")
+    retired_dir = base_dir / "retired"
+    snapshots_dir = base_dir / "snapshots"
+    retired_dir.mkdir(parents=True, exist_ok=True)
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+    active_path = base_dir / f"{country_code}_panel_active.csv"
+    retired_path = retired_dir / f"{country_code}_panel_retired.csv"
+    return active_path, retired_path, snapshots_dir
+
+
+def _load_or_initialize_panel(panel_name, active_path, sample_size, random_state):
+    if active_path.exists():
+        return pd.read_csv(active_path)
+
+    panel_df = pd.read_csv(f"data/panels/{panel_name}.csv")
+    panel_df = panel_df.sample(min(sample_size, len(panel_df)), random_state=random_state)
+    panel_df.to_csv(active_path, index=False)
+    return panel_df
+
+
+def _save_progress(panel_df, active_path):
+    panel_df.to_csv(active_path, index=False)
+
+
+def _archive_retired_panelists(retired_rows, retired_path):
+    if retired_rows.empty:
+        return
+
+    if retired_path.exists():
+        retired_df = pd.read_csv(retired_path)
+        retired_df = pd.concat([retired_df, retired_rows], ignore_index=True)
+        if "cell_id" in retired_df.columns:
+            retired_df = retired_df.drop_duplicates(subset=["cell_id"], keep="last")
+    else:
+        retired_df = retired_rows
+
+    retired_df.to_csv(retired_path, index=False)
+
+
+def _snapshot_path(country_code, panel_date, snapshots_dir):
+    return snapshots_dir / f"{country_code}_{panel_date}_snapshots.csv"
+
+
+def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
     """Run a survey question on a panel, post-stratify results, return survey results, extended frame.
     Args:
         question_id (str): The ID of the survey question to run.
         panel (str): The name of the panel to run the survey on.
         attrition_rate (float): The percentage of the panel that will be regenerated 
         effort (float): The expected effort that determines whether a respondent will read the news. Value between 0 and 1. Higher values means higher likelihood to read news."""
-    # get today's date as YYYYMMDD (no dashes)
-    today = str(pd.to_datetime("today").normalize()).split(" ")[0].replace('-', '')
-    # normall set timedelta=0, but if need be for testing purposes you can set to some time in the past
-    yesterday = str(pd.to_datetime("today").normalize() - pd.Timedelta(days=5)).split(" ")[0].replace('-', '')
-    today = yesterday
-    news_dist = stats.lognorm(s=0.870663, loc=0, scale=32.7338)
+    # normalize the panel date to YYYYMMDD (no dashes)
+    panel_date = pd.to_datetime(panel_date).normalize().strftime("%Y%m%d")
+    panel_end_date = pd.to_datetime(panel_date)
+    # news_dist = stats.lognorm(s=0.870663, loc=0, scale=32.7338) - OBSOLETE
     country_code = question_id.split('_')[0]
+    active_path, retired_path, snapshots_dir = _panel_paths(country_code)
+    snapshot_path = _snapshot_path(country_code, panel_date, snapshots_dir)
     questions_df = pd.read_csv("data/questions.csv")
     question_row = questions_df.loc[questions_df["id"] == question_id].iloc[0]
     source_common_name = str(question_row["news"]).strip().lower()
 
     # STEP 0: LOAD PANEL & DATA (incl. GDELT list)
-    panel = pd.read_csv(f"data/panels/{panel}.csv")
-    gdelt_path = Path(f"data/gdelt/{country_code}_{today}.csv")
-    # check if data/gdelt has a file that contains today's date and the country code
-    gdelt_files = [f for f in os.listdir("data/gdelt") if f.endswith(".csv") and country_code in f and today in f]
+    gdelt_path = Path(f"data/gdelt/{country_code}_{panel_date}.csv")
+    # check if data/gdelt has a file that contains the panel date and the country code
+    gdelt_files = [f for f in os.listdir("data/gdelt") if f.endswith(".csv") and country_code in f and panel_date in f]
     if gdelt_files:
         gdelt_path = Path(f"data/gdelt/{gdelt_files[0]}")
         news_df = pd.read_csv(gdelt_path)
     else:
         news_df = download_weekly_news(
-            start_date=pd.to_datetime("today") - pd.Timedelta(days=7),
-            end_date=pd.to_datetime("today"),
+            start_date=panel_end_date - pd.Timedelta(days=7),
+            end_date=panel_end_date,
             domain=f".{country_code}",
             save_csv=False,
         )
@@ -93,9 +140,32 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         if column_name not in news_df.columns:
             news_df[column_name] = pd.NA
 
+    vote_column = f"{panel_date}_vote"
+    newsint_column = f"{panel_date}_newsint"
+    citations_column = f"{panel_date}_citations"
+    urls_column = f"{panel_date}_article_urls"
+
+    panel_df = _load_or_initialize_panel(
+        panel,
+        active_path,
+        sample_size=10,
+        random_state=int(panel_date),
+    )
+
+    for column_name in [vote_column, newsint_column, citations_column, urls_column]:
+        if column_name not in panel_df.columns:
+            panel_df[column_name] = pd.NA
+
     # ENTER SURVEY LOOP
-    panel = panel.sample(10)
-    for persona in tqdm(panel.itertuples(), total=len(panel), desc="Surveying panel"):
+    completed_count = int(panel_df[vote_column].notna().sum())
+    pending_panel = panel_df[panel_df[vote_column].isna()]
+
+    if pending_panel.empty:
+        panel_df.to_csv(snapshot_path, index=False)
+        _save_progress(panel_df, active_path)
+        return panel_df
+
+    for persona in tqdm(pending_panel.itertuples(), total=len(pending_panel), desc="Surveying panel"):
         # STEP 1: INTERPRET QUESTION & GENERATE THOUGHT PROCESS
         system_prompt = str(persona.biography)
         conversation = [{"role": "system", "content": system_prompt}]
@@ -133,7 +203,7 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
                 n=sample_size,
                 replace=len(readable_news) < sample_size,
                 weights="tone_activity",
-                random_state=int(today), # for reproducibility
+                random_state=int(panel_date), # for reproducibility
             )
 
             collected_articles = []
@@ -157,19 +227,16 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
                 collected_articles.append(article)
 
             news_df.to_csv(gdelt_path, index=False)
-            
 
-
-            
             # STEP 3: ANSWER QUESTION
             # second_prompt = generate_question(question_id, initial=False)
             prompt_news = f"You will now be presented with a number of articles that you have read this week. Embodying your persona entirely, interpret these articles in light of the question that has been asked. Consider your previous thought process, and whether any of the information in these articles would change your mind. It is equally likely that none of these articles will change your mind and that they might not be related to the question whatsoever. Respond with a 300-600 interpretation of these articles and how they do or don't relate to the question."
             answer, citations = send_message_cohere_rag(prompt_news, conversation, collected_articles)
-            panel.loc[panel.cell_id == persona.cell_id, f"{today}_newsint"] = answer
+            panel_df.at[persona.Index, newsint_column] = answer
             # store citations and links 
-            panel.loc[panel.cell_id == persona.cell_id, f"{today}_citations"] = str(citations)
+            panel_df.at[persona.Index, citations_column] = str(citations)
             article_urls = sampled_articles["DocumentIdentifier"].tolist()
-            panel.loc[panel.cell_id == persona.cell_id, f"{today}_article_urls"] = str(article_urls)
+            panel_df.at[persona.Index, urls_column] = str(article_urls)
 
             # Add the news interpretation to conversation before answering the final question
             conversation.extend(
@@ -187,17 +254,51 @@ def run_survey(question_id, panel, attrition_rate=0.1, effort=0.5):
         second_prompt = generate_question(question_id, initial=False)
         second_response = send_message(second_prompt, conversation=conversation)
         # save the response in the dataframe
-        panel.loc[panel.cell_id == persona.cell_id, f"{today}_vote"] = second_response
+        panel_df.at[persona.Index, vote_column] = second_response
+        completed_count += 1
 
-    panel.to_csv(f"data/panels/{country_code}_{today}_results.csv", index=False)
+        if completed_count % CHECKPOINT_INTERVAL == 0:
+            _save_progress(panel_df, active_path)
+
+    attrition_count = int(round(len(panel_df) * attrition_rate)) if attrition_rate > 0 else 0
+    if attrition_rate > 0 and attrition_count == 0 and len(panel_df) > 0:
+        attrition_count = 1
+
+    if attrition_count > 0:
+        retired_indices = panel_df.sample(n=min(attrition_count, len(panel_df)), random_state=int(panel_date)).index
+        retired_rows = panel_df.loc[retired_indices].copy()
+        retired_rows["retired_at"] = panel_date
+
+    panel_df.to_csv(snapshot_path, index=False)
+
+    if attrition_count > 0:
+        panel_df = panel_df.drop(index=retired_indices).reset_index(drop=True)
+        _archive_retired_panelists(retired_rows, retired_path)
+
+    _save_progress(panel_df, active_path)
     news_df.to_csv(gdelt_path, index=False)   
     # STEP 4: POST-STRATIFICATION
     # STEP 5: ATTRITION AND REPLACEMENT
+    return panel_df
 
 
 
 
 
 
-run_survey("se_ge_1", "sweden_panel_40")
+def main():
+    while True:
+        try:
+            panel_date = (pd.to_datetime("today").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            run_survey("se_ge_1", "sweden_panel_40", panel_date=panel_date)
+            break
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            print(f"Survey crashed: {exc}. Restarting in 2 seconds...")
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
 
