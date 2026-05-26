@@ -67,12 +67,11 @@ def _panel_paths(country_code):
     return active_path, retired_path, snapshots_dir
 
 
-def _load_or_initialize_panel(panel_name, active_path, sample_size, random_state):
+def _load_or_initialize_panel(panel_name, active_path):
     if active_path.exists():
         return pd.read_csv(active_path)
 
     panel_df = pd.read_csv(f"data/panels/{panel_name}.csv")
-    panel_df = panel_df.sample(min(sample_size, len(panel_df)), random_state=random_state)
     panel_df.to_csv(active_path, index=False)
     return panel_df
 
@@ -200,8 +199,6 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
     panel_df = _load_or_initialize_panel(
         panel,
         active_path,
-        sample_size=10,
-        random_state=int(panel_date),
     )
 
     for column_name in [vote_column, newsint_column, citations_column, urls_column]:
@@ -355,8 +352,8 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 def main():
     while True:
         try:
-            panel_date = (pd.to_datetime("today").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
-            run_survey("se_ge_1", "sweden_panel_40", panel_date=panel_date)
+            panel_date = (pd.to_datetime("2026/03/15").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            run_survey("se_ge_1", "sweden_panel_populated", panel_date=panel_date)
             break
         except KeyboardInterrupt:
             raise

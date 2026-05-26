@@ -2,7 +2,7 @@ import time
 import pandas as pd
 from pathlib import Path
 
-from chat import send_message
+from modules.chat import send_message
 
 try:
     from tqdm import tqdm

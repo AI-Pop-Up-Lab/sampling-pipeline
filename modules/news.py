@@ -120,7 +120,7 @@ def download_and_filter(url: str, domain: str) -> pd.DataFrame | None:
         except Exception as e:
             if attempt == 2:
                 print(f"  ✗ {url.split('/')[-1]} — {e}")
-            time.sleep(2 ** attempt)
+            time.sleep(0.5 ** attempt)
     return None
 
 
