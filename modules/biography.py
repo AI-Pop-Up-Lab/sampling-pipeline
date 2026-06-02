@@ -2,7 +2,10 @@ import time
 import pandas as pd
 from pathlib import Path
 
-from modules.chat import send_message
+try:
+    from chat import send_message
+except:
+    from modules.chat import send_message
 
 try:
     from tqdm import tqdm
@@ -60,8 +63,8 @@ def system_prompt(row):
 
 def main():
     # Load or resume from checkpoint
-    checkpoint_path = Path('data/panels/denmark_panel_active.csv').resolve()
-    source_path = Path('data/panels/denmark_panel.csv').resolve()
+    checkpoint_path = Path('data/panels/se_panel_active.csv').resolve()
+    source_path = Path('data/panels/se_panel_active.csv').resolve()
 
     if checkpoint_path.exists():
         panel = pd.read_csv(checkpoint_path)
@@ -73,7 +76,7 @@ def main():
             panel['biography'] = None
         print(f"Starting fresh with {len(panel)} records")
 
-    country = 'Denmark'
+    country = 'Sweden'
     checkpoint_path_str = str(checkpoint_path)
 
     try:

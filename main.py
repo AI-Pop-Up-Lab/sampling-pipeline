@@ -53,7 +53,7 @@ from tqdm import tqdm
 import random
 
 
-CHECKPOINT_INTERVAL = 10
+CHECKPOINT_INTERVAL = 5
 
 
 def _panel_paths(country_code):
@@ -122,11 +122,11 @@ def _build_replacement_panelists(panel_name, country_code, active_columns, exclu
     if replacement_count <= 0:
         return pd.DataFrame(columns=active_columns)
 
-    source_path = Path(f"data/panels/{panel_name}.csv")
-    if not source_path.exists():
+    strat_path = Path(f"data/stratification_frames/{country_code}_strat_frame.csv")
+    if not strat_path.exists():
         return pd.DataFrame(columns=active_columns)
 
-    source_panel = pd.read_csv(source_path)
+    source_panel = pd.read_csv(strat_path)
     replacement_pool = source_panel.copy()
     if "cell_id" in replacement_pool.columns:
         replacement_pool = replacement_pool[~replacement_pool["cell_id"].isin(excluded_ids)]
@@ -135,7 +135,21 @@ def _build_replacement_panelists(panel_name, country_code, active_columns, exclu
         return pd.DataFrame(columns=active_columns)
 
     sample_size = min(replacement_count, len(replacement_pool))
-    replacement_pool = replacement_pool.sample(n=sample_size, random_state=int(panel_date)).copy()
+    sample_weights = None
+    if "N" in replacement_pool.columns:
+        sample_weights = pd.to_numeric(replacement_pool["N"], errors="coerce").fillna(0)
+        if float(sample_weights.sum()) <= 0:
+            sample_weights = None
+
+    replacement_pool = replacement_pool.sample(
+        n=sample_size,
+        replace=False,
+        weights=sample_weights,
+        random_state=int(panel_date),
+    ).copy()
+
+    if "past_vote" not in replacement_pool.columns and "party" in replacement_pool.columns:
+        replacement_pool["past_vote"] = replacement_pool["party"]
     if "biography" not in replacement_pool.columns:
         replacement_pool["biography"] = pd.NA
 
@@ -180,7 +194,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
             start_date=panel_end_date - pd.Timedelta(days=7),
             end_date=panel_end_date,
             domain=f".{country_code}",
-            save_csv=False,
+            save_csv=True,
         )
 
     if news_df is None:
@@ -352,8 +366,9 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 def main():
     while True:
         try:
-            panel_date = (pd.to_datetime("2026/03/15").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
-            run_survey("se_ge_1", "sweden_panel_populated", panel_date=panel_date)
+            panel_date = (pd.to_datetime("2026/03/23").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            print('starting run')
+            run_survey("dk_ge_1", "dk_panel_active", panel_date=panel_date)
             break
         except KeyboardInterrupt:
             raise
