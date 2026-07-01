@@ -3,7 +3,7 @@
 import pandas as pd
 
 from modules.chat import send_message, send_message_cohere_rag
-from modules.survey import generate_question
+from modules.survey import generate_question, generate_turnout_question
 
 
 # question_id = 'se_ge_1'
@@ -53,7 +53,7 @@ from tqdm import tqdm
 import random
 
 
-CHECKPOINT_INTERVAL = 10
+CHECKPOINT_INTERVAL = 5
 
 
 def _panel_paths(country_code):
@@ -67,12 +67,11 @@ def _panel_paths(country_code):
     return active_path, retired_path, snapshots_dir
 
 
-def _load_or_initialize_panel(panel_name, active_path, sample_size, random_state):
+def _load_or_initialize_panel(panel_name, active_path):
     if active_path.exists():
         return pd.read_csv(active_path)
 
     panel_df = pd.read_csv(f"data/panels/{panel_name}.csv")
-    panel_df = panel_df.sample(min(sample_size, len(panel_df)), random_state=random_state)
     panel_df.to_csv(active_path, index=False)
     return panel_df
 
@@ -116,6 +115,7 @@ def _country_name(country_code):
         "se": "Sweden",
         "nl": "Netherlands",
         "dk": "Denmark",
+        "us": "United States"
     }.get(country_code, country_code.upper())
 
 
@@ -123,11 +123,11 @@ def _build_replacement_panelists(panel_name, country_code, active_columns, exclu
     if replacement_count <= 0:
         return pd.DataFrame(columns=active_columns)
 
-    source_path = Path(f"data/panels/{panel_name}.csv")
-    if not source_path.exists():
+    strat_path = Path(f"data/stratification_frames/{country_code}_strat_frame.csv")
+    if not strat_path.exists():
         return pd.DataFrame(columns=active_columns)
 
-    source_panel = pd.read_csv(source_path)
+    source_panel = pd.read_csv(strat_path)
     replacement_pool = source_panel.copy()
     if "cell_id" in replacement_pool.columns:
         replacement_pool = replacement_pool[~replacement_pool["cell_id"].isin(excluded_ids)]
@@ -136,7 +136,21 @@ def _build_replacement_panelists(panel_name, country_code, active_columns, exclu
         return pd.DataFrame(columns=active_columns)
 
     sample_size = min(replacement_count, len(replacement_pool))
-    replacement_pool = replacement_pool.sample(n=sample_size, random_state=int(panel_date)).copy()
+    sample_weights = None
+    if "N" in replacement_pool.columns:
+        sample_weights = pd.to_numeric(replacement_pool["N"], errors="coerce").fillna(0)
+        if float(sample_weights.sum()) <= 0:
+            sample_weights = None
+
+    replacement_pool = replacement_pool.sample(
+        n=sample_size,
+        replace=False,
+        weights=sample_weights,
+        random_state=int(panel_date),
+    ).copy()
+
+    if "past_vote" not in replacement_pool.columns and "party" in replacement_pool.columns:
+        replacement_pool["past_vote"] = replacement_pool["party"]
     if "biography" not in replacement_pool.columns:
         replacement_pool["biography"] = pd.NA
 
@@ -181,7 +195,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
             start_date=panel_end_date - pd.Timedelta(days=7),
             end_date=panel_end_date,
             domain=f".{country_code}",
-            save_csv=False,
+            save_csv=True,
         )
 
     if news_df is None:
@@ -200,8 +214,6 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
     panel_df = _load_or_initialize_panel(
         panel,
         active_path,
-        sample_size=10,
-        random_state=int(panel_date),
     )
 
     for column_name in [vote_column, newsint_column, citations_column, urls_column]:
@@ -223,6 +235,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         conversation = [{"role": "system", "content": system_prompt}]
         first_prompt = generate_question(question_id, initial=True)
         first_response = send_message(first_prompt, conversation=conversation)
+        state = persona.state
 
         conversation.extend(
             [
@@ -240,14 +253,16 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 
 
             # STEP 2.Y: SAMPLE NEWS AND INTERPRET 
+            media_diet = eval(str(persona.media_diet) if pd.notna(persona.media_diet) else "[]")
             news_read = random.randint(0, 120)*5/20 # 0, 120 represents minutes a day spent reading news, 5 is days a week, 20 is minutes per article
             readable_news = news_df.copy()
             readable_news["SourceCommonName"] = readable_news["SourceCommonName"].fillna("").str.lower()
             readable_news["tone_activity"] = pd.to_numeric(readable_news["tone_activity"], errors="coerce").fillna(0)
-            readable_news = readable_news[readable_news["SourceCommonName"] == source_common_name]
+            # filter the news_df to only include articles from sources in the media diet
+            readable_news = readable_news[readable_news["SourceCommonName"].isin(media_diet)]
 
             if readable_news.empty:
-                print(f"{persona.cell_id} has no matching articles for source {source_common_name}.")
+                print(f"{persona.cell_id} has no matching articles for sources {media_diet}.")
                 continue
 
             sample_size = max(1, min(len(readable_news), int(round(news_read))))
@@ -282,7 +297,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 
             # STEP 3: ANSWER QUESTION
             # second_prompt = generate_question(question_id, initial=False)
-            prompt_news = f"You will now be presented with a number of articles that you have read this week. Embodying your persona entirely, interpret these articles in light of the question that has been asked. Consider your previous thought process, and whether any of the information in these articles would change your mind. It is equally likely that none of these articles will change your mind and that they might not be related to the question whatsoever. Respond with a 300-600 interpretation of these articles and how they do or don't relate to the question."
+            prompt_news = f"You will now be presented with a number of articles that you have read this week. Embodying your persona entirely, interpret these articles in light of the question that has been asked. Consider your previous thought process, and whether any of the information in these articles would change your mind. It is equally likely that none of these articles will change your mind and that they might not be related to the question whatsoever. Respond with a 300-600 interpretation of these articles and how they do or don't relate to the question. This represents your internal thought process, thus minimise any social desirability you might have in answering, given that this is an entirely private answer."
             answer, citations = send_message_cohere_rag(prompt_news, conversation, collected_articles)
             panel_df.at[persona.Index, newsint_column] = answer
             # store citations and links 
@@ -303,6 +318,20 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
             # STEP 2.N: RETRIEVE PREVIOUSLY FORMED JUDGEMENT and 3 ANSWER QUESTION
         
         # STEP 4: ANSWER THE FINAL QUESTION
+        turnout_prompt = generate_turnout_question(state) # this should later be adjusted to work for 
+        turnout_response = send_message(turnout_prompt, conversation=conversation)
+        conversation.extend(
+            [
+                {"role": "user", "content": turnout_prompt},
+                {"role": "assistant", "content": turnout_response},
+            ]
+        )
+        if turnout_response.strip().lower() == "yes":
+            panel_df.at[persona.Index, vote_column] = "Did not vote"
+            completed_count += 1
+            if completed_count % CHECKPOINT_INTERVAL == 0:
+                _save_progress(panel_df, active_path)
+            continue
         second_prompt = generate_question(question_id, initial=False)
         second_response = send_message(second_prompt, conversation=conversation)
         # save the response in the dataframe
@@ -312,32 +341,33 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         if completed_count % CHECKPOINT_INTERVAL == 0:
             _save_progress(panel_df, active_path)
 
-    attrition_count = int(round(len(panel_df) * attrition_rate)) if attrition_rate > 0 else 0
-    if attrition_rate > 0 and attrition_count == 0 and len(panel_df) > 0:
-        attrition_count = 1
+    # attrition_count = int(round(len(panel_df) * attrition_rate)) if attrition_rate > 0 else 0
+    # print(attrition_count)
+    # if attrition_rate > 0 and attrition_count == 0 and len(panel_df) > 0:
+    #     attrition_count = 1
 
-    if attrition_count > 0:
-        active_ids = set(panel_df["cell_id"]) if "cell_id" in panel_df.columns else set()
-        retired_indices = panel_df.sample(n=min(attrition_count, len(panel_df)), random_state=int(panel_date)).index
-        retired_rows = panel_df.loc[retired_indices].copy()
-        retired_rows["retired_at"] = panel_date
+    # if attrition_count > 0:
+    #     active_ids = set(panel_df["cell_id"]) if "cell_id" in panel_df.columns else set()
+    #     retired_indices = panel_df.sample(n=min(attrition_count, len(panel_df)), random_state=int(panel_date)).index
+    #     retired_rows = panel_df.loc[retired_indices].copy()
+    #     retired_rows["retired_at"] = panel_date
 
-    if attrition_count > 0:
-        panel_df = panel_df.drop(index=retired_indices).reset_index(drop=True)
-        _archive_retired_panelists(retired_rows, retired_path)
+    # if attrition_count > 0:
+    #     panel_df = panel_df.drop(index=retired_indices).reset_index(drop=True)
+    #     _archive_retired_panelists(retired_rows, retired_path)
 
-        replacement_rows = _build_replacement_panelists(
-            panel,
-            country_code,
-            panel_df.columns,
-            active_ids.union(set(retired_rows["cell_id"])) if "cell_id" in retired_rows.columns else active_ids,
-            replacement_count=len(retired_rows),
-            panel_date=panel_date,
-        )
-        if not replacement_rows.empty:
-            panel_df = pd.concat([panel_df, replacement_rows], ignore_index=True)
-            if "cell_id" in panel_df.columns:
-                panel_df = panel_df.drop_duplicates(subset=["cell_id"], keep="first").reset_index(drop=True)
+    #     replacement_rows = _build_replacement_panelists(
+    #         panel,
+    #         country_code,
+    #         panel_df.columns,
+    #         active_ids.union(set(retired_rows["cell_id"])) if "cell_id" in retired_rows.columns else active_ids,
+    #         replacement_count=len(retired_rows),
+    #         panel_date=panel_date,
+    #     )
+    #     if not replacement_rows.empty:
+    #         panel_df = pd.concat([panel_df, replacement_rows], ignore_index=True)
+    #         if "cell_id" in panel_df.columns:
+    #             panel_df = panel_df.drop_duplicates(subset=["cell_id"], keep="first").reset_index(drop=True)
 
     panel_df.to_csv(snapshot_path, index=False)
 
@@ -355,8 +385,9 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 def main():
     while True:
         try:
-            panel_date = (pd.to_datetime("today").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
-            run_survey("se_ge_1", "sweden_panel_40", panel_date=panel_date)
+            panel_date = (pd.to_datetime("YOUR DATE HERE - START WITH FIRST WEEK OF APRIL 2026").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            print('starting run')
+            run_survey("us_midterms_1", "us_panel_active", panel_date=panel_date)
             break
         except KeyboardInterrupt:
             raise

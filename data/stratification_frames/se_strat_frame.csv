@@ -1,4 +1,4 @@
-cell_id,age_group,gender,municipality,education_level,N,past_vote,prob,expected_N,party,expected_N_raked,prob_raked
+cell_id,age_group,gender,municipality,education_level,N_old,past_vote,prob,expected_N,party,N,prob_raked
 1,18-22,Men,Upplands Väsby,"Primary school, 9/10 years",1138.3,Did not vote,0.7945513349124369,904.4377845308268,Did not vote,748.8805811347252,0.657893860260674
 1,18-22,Men,Upplands Väsby,"Primary school, 9/10 years",1138.3,Social Democrats (S),0.0322416940144363,36.700720296632845,Social Democrats (S),59.71116647136768,0.052456440719817
 1,18-22,Men,Upplands Väsby,"Primary school, 9/10 years",1138.3,Moderate Party (M),0.0381959570923466,43.478457958218165,Moderate Party (M),83.56732490171922,0.07341414820497165

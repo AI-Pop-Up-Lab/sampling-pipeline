@@ -32,7 +32,7 @@ START_DATE  = datetime(2025, 4, 28)   # inclusive
 END_DATE    = datetime(2025, 5,  4)   # inclusive
 MAX_WORKERS = 8
 OUTPUT_FILE = (
-    f"gdelt_gkg_netherlands_"
+    f"gdelt_gkg_united_states_"
     f"{START_DATE.strftime('%Y%m%d')}_{END_DATE.strftime('%Y%m%d')}.csv"
 )
 
@@ -40,7 +40,7 @@ MASTERLIST_URL = "http://data.gdeltproject.org/gdeltv2/masterfilelist.txt"
 
 # GDELT uses FIPS country codes in V2Locations, not ISO.
 # Netherlands = "NL" in FIPS.
-NL_FIPS = "#NL#"
+NL_FIPS = "#US#"
 
 # ── GKG column names (27 tab-separated columns, no header in file) ─────────────
 GKG_COLUMNS = [
@@ -182,7 +182,7 @@ def main():
                 results.append(df)
 
     if not results:
-        print("No Netherlands GKG records found.")
+        print("No United States GKG records found.")
         return
 
     combined = pd.concat(results, ignore_index=True)
