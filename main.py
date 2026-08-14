@@ -3,7 +3,8 @@
 import pandas as pd
 
 from modules.chat import send_message, send_message_cohere_rag
-from modules.survey import generate_question, generate_turnout_question
+from modules.survey import generate_question
+import hashlib
 
 
 # question_id = 'se_ge_1'
@@ -174,6 +175,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         effort (float): The expected effort that determines whether a respondent will read the news. Value between 0 and 1. Higher values means higher likelihood to read news."""
     # normalize the panel date to YYYYMMDD (no dashes)
     panel_date = pd.to_datetime(panel_date).normalize().strftime("%Y%m%d")
+    print(panel_date)
     panel_end_date = pd.to_datetime(panel_date)
     # news_dist = stats.lognorm(s=0.870663, loc=0, scale=32.7338) - OBSOLETE
     country_code = question_id.split('_')[0]
@@ -194,7 +196,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         news_df = download_weekly_news(
             start_date=panel_end_date - pd.Timedelta(days=7),
             end_date=panel_end_date,
-            domain=f".{country_code}",
+            domain=f".com",
             save_csv=True,
         )
 
@@ -205,8 +207,12 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
     for column_name in ["title", "authors", "text"]:
         if column_name not in news_df.columns:
             news_df[column_name] = pd.NA
+    turnout_column = f"{panel_date}_turnout"
 
-    vote_column = f"{panel_date}_vote"
+    if question_id == "us_midterms_turnout": # temporary fix
+        vote_column = f"{panel_date}_turnout"
+    else:
+        vote_column = f"{panel_date}_vote"
     newsint_column = f"{panel_date}_newsint"
     citations_column = f"{panel_date}_citations"
     urls_column = f"{panel_date}_article_urls"
@@ -216,7 +222,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         active_path,
     )
 
-    for column_name in [vote_column, newsint_column, citations_column, urls_column]:
+    for column_name in [vote_column, turnout_column, newsint_column, citations_column, urls_column]:
         if column_name not in panel_df.columns:
             panel_df[column_name] = pd.NA
 
@@ -230,10 +236,26 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         return panel_df
 
     for persona in tqdm(pending_panel.itertuples(), total=len(pending_panel), desc="Surveying panel"):
+        turnout_val = panel_df.at[persona.Index, turnout_column]
+        
+        # if persona's turnout column == "Did not vote", skip to next persona
+        if pd.notna(turnout_val) and "Yes" in turnout_val:
+            panel_df.at[persona.Index, vote_column] = "Did not vote"
+            completed_count += 1
+            if completed_count % CHECKPOINT_INTERVAL == 0:
+                _save_progress(panel_df, active_path)
+            continue
+        # if persona.state_cd is {state}-{district num} if district num is less than 10, add leading zero
+        persona_state_cd = str(persona.state_cd)
+        if '-' in persona_state_cd:
+            state, district_num = persona_state_cd.split('-')
+            if len(district_num) < 2:
+                persona_state_cd = f"{state}-0{district_num}"
+        # TEMP FIX in above lines!!!!!!!! -danielius
         # STEP 1: INTERPRET QUESTION & GENERATE THOUGHT PROCESS
         system_prompt = str(persona.biography)
         conversation = [{"role": "system", "content": system_prompt}]
-        first_prompt = generate_question(question_id, initial=True)
+        first_prompt = generate_question(question_id, initial=True, district=persona_state_cd)
         first_response = send_message(first_prompt, conversation=conversation)
         state = persona.state
 
@@ -243,9 +265,15 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
                 {"role": "assistant", "content": first_response},
             ]
         )
+        bio = str(persona.biography)
+        seed = int.from_bytes(
+            hashlib.sha256(bio.encode("utf-8")).digest(),
+            byteorder="big"
+        ) + int(panel_date)
+
 
         # BIASED COIN FLIP (lambda effort) TO DETERMINE WHETHER RESPONDENT READS NEWS
-        if stats.bernoulli.rvs(effort) == 1: # reads news (p = effort)
+        if stats.bernoulli.rvs(effort, random_state=seed) == 1: # reads news (p = effort)
             # STEP 2.Y: CONSTRUCT A PRELIMINARY JUDGEMENT ON THE SPOT
 
 
@@ -254,6 +282,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 
             # STEP 2.Y: SAMPLE NEWS AND INTERPRET 
             media_diet = eval(str(persona.media_diet) if pd.notna(persona.media_diet) else "[]")
+            random.seed(seed)
             news_read = random.randint(0, 120)*5/20 # 0, 120 represents minutes a day spent reading news, 5 is days a week, 20 is minutes per article
             readable_news = news_df.copy()
             readable_news["SourceCommonName"] = readable_news["SourceCommonName"].fillna("").str.lower()
@@ -270,7 +299,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
                 n=sample_size,
                 replace=len(readable_news) < sample_size,
                 weights="tone_activity",
-                random_state=int(panel_date), # for reproducibility
+                random_state=seed, # for reproducibility
             )
 
             collected_articles = []
@@ -318,21 +347,21 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
             # STEP 2.N: RETRIEVE PREVIOUSLY FORMED JUDGEMENT and 3 ANSWER QUESTION
         
         # STEP 4: ANSWER THE FINAL QUESTION
-        turnout_prompt = generate_turnout_question(state) # this should later be adjusted to work for 
-        turnout_response = send_message(turnout_prompt, conversation=conversation)
-        conversation.extend(
-            [
-                {"role": "user", "content": turnout_prompt},
-                {"role": "assistant", "content": turnout_response},
-            ]
-        )
-        if turnout_response.strip().lower() == "yes":
-            panel_df.at[persona.Index, vote_column] = "Did not vote"
-            completed_count += 1
-            if completed_count % CHECKPOINT_INTERVAL == 0:
-                _save_progress(panel_df, active_path)
-            continue
-        second_prompt = generate_question(question_id, initial=False)
+        # turnout_prompt = generate_turnout_question(state) # this should later be adjusted to work for 
+        # turnout_response = send_message(turnout_prompt, conversation=conversation)
+        # conversation.extend(
+        #     [
+        #         {"role": "user", "content": turnout_prompt},
+        #         {"role": "assistant", "content": turnout_response},
+        #     ]
+        # )
+        # if turnout_response.strip().lower() == "yes":
+        #     panel_df.at[persona.Index, vote_column] = "Did not vote"
+        #     completed_count += 1
+        #     if completed_count % CHECKPOINT_INTERVAL == 0:
+        #         _save_progress(panel_df, active_path)
+        #     continue
+        second_prompt = generate_question(question_id, initial=False, district=persona_state_cd)
         second_response = send_message(second_prompt, conversation=conversation)
         # save the response in the dataframe
         panel_df.at[persona.Index, vote_column] = second_response
@@ -385,8 +414,10 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 def main():
     while True:
         try:
-            panel_date = (pd.to_datetime("YOUR DATE HERE - START WITH FIRST WEEK OF APRIL 2026").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
-            print('starting run')
+            panel_date = (pd.to_datetime("12-05-2026", format="%d-%m-%Y").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            print('starting survey 1')
+            run_survey("us_midterms_turnout", "us_panel_active", panel_date=panel_date)
+            print('starting survey 2')
             run_survey("us_midterms_1", "us_panel_active", panel_date=panel_date)
             break
         except KeyboardInterrupt:

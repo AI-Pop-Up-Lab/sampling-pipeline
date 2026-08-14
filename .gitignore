@@ -1,2 +1,3 @@
 modules/.env
 data/stratification_frames/us_strat_frame.csv
+data/gdelt

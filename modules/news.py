@@ -25,7 +25,7 @@ MASTERLIST_URLS = [
     "http://data.gdeltproject.org/gdeltv2/masterfilelist.txt",
     "http://data.gdeltproject.org/gdeltv2/masterfilelist-translation.txt",
 ]
-DEFAULT_MAX_WORKERS = 8
+DEFAULT_MAX_WORKERS = 4
 
 # ── GKG column names (27 columns, tab-separated, no header) ───────────────────
 GKG_COLUMNS = [
@@ -72,32 +72,69 @@ def _output_path(start: datetime, end: datetime, domain: str, output_dir: str | 
 
 
 # ── Step 1: Collect GKG file URLs for the date range ──────────────────────────
-def get_gkg_urls(start: datetime, end: datetime, masterlist_urls: list[str] | None = None) -> list[str]:
-    urls = []
+def get_gkg_urls(
+    start: datetime,
+    end: datetime,
+    masterlist_urls: list[str] | None = None,
+) -> list[str]:
+    urls: set[str] = set()
+    end_inclusive = end + timedelta(days=1)
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; gdelt-downloader/1.0)"}
+    print(f"Filtering for: start={start} end_inclusive={end_inclusive}")
+
     for master_url in (masterlist_urls or MASTERLIST_URLS):
         print(f"Fetching master list: {master_url}")
-        resp = requests.get(master_url, timeout=60)
-        resp.raise_for_status()
-        end_inclusive = end + timedelta(days=1)
-        for line in resp.text.splitlines():
+        try:
+            resp = requests.get(master_url, timeout=120, headers=headers)
+            resp.raise_for_status()
+        except requests.RequestException as e:
+            print(f"Failed to fetch {master_url}: {e}")
+            continue
+
+        print(f"  Status: {resp.status_code} | Content length: {len(resp.content):,} bytes")
+        text = resp.content.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        print(f"  Parsed {len(lines):,} lines")
+
+        gkg_line_count = 0
+        matched_count = 0
+        parsed_dates = []
+
+        for line in lines:
             parts = line.strip().split()
             if len(parts) < 3:
                 continue
-            url = parts[2]
-            if not url.endswith(".gkg.csv.zip"):
+            url = parts[-1]
+            if not url.lower().endswith(".gkg.csv.zip"):
                 continue
-            fname = url.split("/")[-1]
+            gkg_line_count += 1
+
+            fname = url.rsplit("/", 1)[-1]
             try:
                 file_dt = datetime.strptime(fname[:14], "%Y%m%d%H%M%S")
             except ValueError:
                 continue
+            parsed_dates.append(file_dt)
+
             if start <= file_dt < end_inclusive:
-                urls.append(url)
-    print(f"Found {len(urls)} total GKG files across both collections")
-    return urls
+                urls.add(url)
+                matched_count += 1
+
+        if parsed_dates:
+            print(
+                f"  GKG lines: {gkg_line_count:,} | "
+                f"coverage: {min(parsed_dates)} → {max(parsed_dates)} | "
+                f"matched in range: {matched_count:,}"
+            )
+        else:
+            print(f"  No .gkg.csv.zip lines parsed (candidate lines: {gkg_line_count}).")
+
+    sorted_urls = sorted(urls)
+    print(f"Found {len(sorted_urls)} total GKG files across both collections")
+    return sorted_urls
 
 
-# ── Step 2: Download one GKG zip, filter for .nl sources ──────────────────────
+# ── Step 2: Download one GKG zip, filter for  sources ──────────────────────
 def download_and_filter(url: str, domain: str) -> pd.DataFrame | None:
     domain = _normalize_domain(domain)
     for attempt in range(3):
@@ -140,7 +177,7 @@ def parse_tone(df: pd.DataFrame) -> pd.DataFrame:
 def download_weekly_news(
     start_date: datetime | date | str,
     end_date: datetime | date | str,
-    domain: str = ".nl",
+    domain: str = ".com",
     output_file: str | Path | None = None,
     max_workers: int = DEFAULT_MAX_WORKERS,
     masterlist_urls: list[str] | None = None,
@@ -216,8 +253,8 @@ def fetch_article(url: str) -> dict[str, str | None]:
 
 # ── Main ───────────────────────────────────────────────────────────────────────
 def main() -> None:
-    # download_weekly_news("2026-05-04", "2026-05-10", domain=".se")
-    print(fetch_article("https://www.dn.se/direkt/2026-05-07/barn-fran-13-ar-kan-overvakas-elektroniskt/"))
+    download_weekly_news("2026-05-04", "2026-05-12", domain=".com")
+    # print(fetch_article("https://www.dn.se/direkt/2026-05-07/barn-fran-13-ar-kan-overvakas-elektroniskt/"))
 
 
 if __name__ == "__main__":

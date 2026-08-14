@@ -80,44 +80,48 @@ def generate_question(question_id, initial, district):
     questions_df = pd.read_csv(questions_path)
     candidate_df = pd.read_csv('data/wikipedia/house_candidates.csv')
     question_rows = questions_df[questions_df['id'] == question_id]
+        
 
     if question_rows.empty:
         raise ValueError(f'Unknown question id: {question_id}')
 
     question_row = question_rows.iloc[0]
     question = question_row['question']
-    candidates_row = candidate_df[candidate_df["District"] == district]
-    if candidates_row.empty:
-        print("No candidates row for", district)
-        options = []
+    if question_id == 'us_midterms_turnout':
+        options = ['Yes', 'No']
     else:
-        # Take the first matching row
-        row = candidates_row.iloc[0]
+        candidates_row = candidate_df[candidate_df["District"] == district]
+        if candidates_row.empty:
+            print("No candidates row for", district)
+            options = []
+        else:
+            # Take the first matching row
+            row = candidates_row.iloc[0]
 
-        inc = row.get("Incumbent")  # scalar (string or NaN)
-        dem_list = row.get("Democratic_Candidates")          # should be list or NaN
-        rep_list = row.get("Republican_Candidates")          # list or NaN
-        ind_list = to_list(row.get("Independent_ThirdParty"))      # list of dicts or NaN
+            inc = row.get("Incumbent")  # scalar (string or NaN)
+            dem_list = row.get("Democratic_Candidates")          # should be list or NaN
+            rep_list = row.get("Republican_Candidates")          # list or NaN
+            ind_list = to_list(row.get("Independent_ThirdParty"))      # list of dicts or NaN
 
-    dem_candidate = choose_candidate(dem_list, inc)
-    print(dem_candidate)
-    rep_candidate = choose_candidate(rep_list, inc)
+        dem_candidate = choose_candidate(dem_list, inc)
+        print(dem_candidate)
+        rep_candidate = choose_candidate(rep_list, inc)
 
-    dem_candidate = choose_candidate(dem_list, inc)
-    rep_candidate = choose_candidate(rep_list, inc)
+        dem_candidate = choose_candidate(dem_list, inc)
+        rep_candidate = choose_candidate(rep_list, inc)
 
-    options = [
-        *([f"{dem_candidate} (Democratic Party)"] if dem_candidate else []),
-        *([f"{rep_candidate} (Republican Party)"] if rep_candidate else []),
-        *[
-            f"{cand['name']} ({cand['party']} Party)"
-            for cand in (ind_list if isinstance(ind_list, list) else [])
-        ],
-    ]
+        options = [
+            *([f"{dem_candidate} (Democratic Party)"] if dem_candidate else []),
+            *([f"{rep_candidate} (Republican Party)"] if rep_candidate else []),
+            *[
+                f"{cand['name']} ({cand['party']} Party)"
+                for cand in (ind_list if isinstance(ind_list, list) else [])
+            ],
+        ]
 
-    print("dem_list:", dem_list, type(dem_list))
-    print("inc:", inc, type(inc))
-    print("options:", options)
+        print("dem_list:", dem_list, type(dem_list))
+        print("inc:", inc, type(inc))
+        print("options:", options)
 
     random.shuffle(options)
 
@@ -125,7 +129,7 @@ def generate_question(question_id, initial, district):
     if not initial:
         return (
             f'{question}\n \n'
-            'I will now repeat the question. Consider all your previous thought processes and potentially any additional context. These might have changed your mind, or not. The options are below. Only respond with the exact format of the option you choose, do not include any other text. Do not include the number of the response. You must include a response. Do not include any styling for the response (e.g. bold). In this final response, consider all previous chats, as well as any additional context that has been provided.\n'
+            'I will now repeat the question. Consider all your previous thought processes and potentially any additional context. These might have changed your mind, or not. The options are below. Only respond with the exact format of the option you choose, do not include any other text. Do not include the number of the response. You must include a response. Do not include any styling for the response (e.g. bold). In this final response, consider all previous chats, as well as any additional context that has been provided. Only respond with the option you choose, not numbered.\n'
             f'{formatted_options}'
         )
     if initial:
@@ -135,11 +139,7 @@ def generate_question(question_id, initial, district):
             f'{formatted_options}'
         )
 
-def generate_turnout_question(state):
-    return (
-        f"If the general election for U.S. House of Representatives in your state of {state} was held today, would you choose NOT to vote? Consider all of your previous thoughts and background, and any additional context that has been provided. It is perfectly, absolutely fine to respond with either option. You may also consider your own personal circumstances, such as health, work, or family obligations. You may also consider the candidates and their positions on issues that matter to you. A lot of people did not manage to turnout last time."
-        "Please answer with 'Yes' or 'No'."
-    )
+
 
 if __name__ == '__main__':
     print(generate_question('us_midterms_1', True, 'NY-12'))
