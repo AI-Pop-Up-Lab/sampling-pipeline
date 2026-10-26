@@ -103,25 +103,17 @@ def generate_question(question_id, initial, district):
             rep_list = row.get("Republican_Candidates")          # list or NaN
             ind_list = to_list(row.get("Independent_ThirdParty"))      # list of dicts or NaN
 
-        dem_candidate = choose_candidate(dem_list, inc)
-        print(dem_candidate)
-        rep_candidate = choose_candidate(rep_list, inc)
+            dem_candidate = choose_candidate(dem_list, inc)
+            rep_candidate = choose_candidate(rep_list, inc)
 
-        dem_candidate = choose_candidate(dem_list, inc)
-        rep_candidate = choose_candidate(rep_list, inc)
-
-        options = [
-            *([f"{dem_candidate} (Democratic Party)"] if dem_candidate else []),
-            *([f"{rep_candidate} (Republican Party)"] if rep_candidate else []),
-            *[
-                f"{cand['name']} ({cand['party']} Party)"
-                for cand in (ind_list if isinstance(ind_list, list) else [])
-            ],
-        ]
-
-        print("dem_list:", dem_list, type(dem_list))
-        print("inc:", inc, type(inc))
-        print("options:", options)
+            options = [
+                *([f"{dem_candidate} (Democratic Party)"] if dem_candidate else []),
+                *([f"{rep_candidate} (Republican Party)"] if rep_candidate else []),
+                *[
+                    f"{cand['name']} ({cand['party']} Party)"
+                    for cand in (ind_list if isinstance(ind_list, list) else [])
+                ],
+            ]
 
     random.shuffle(options)
 

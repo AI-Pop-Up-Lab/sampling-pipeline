@@ -63,7 +63,7 @@ def _panel_paths(country_code):
     snapshots_dir = base_dir / "snapshots"
     retired_dir.mkdir(parents=True, exist_ok=True)
     snapshots_dir.mkdir(parents=True, exist_ok=True)
-    active_path = base_dir / f"{country_code}_panel_active.csv"
+    active_path = base_dir / f"2026_36_usa_panel_votes.csv"
     retired_path = retired_dir / f"{country_code}_panel_retired.csv"
     return active_path, retired_path, snapshots_dir
 
@@ -187,8 +187,10 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 
     # STEP 0: LOAD PANEL & DATA (incl. GDELT list)
     gdelt_path = Path(f"data/gdelt/{country_code}_{panel_date}.csv")
+    print(panel_date)
     # check if data/gdelt has a file that contains the panel date and the country code
     gdelt_files = [f for f in os.listdir("data/gdelt") if f.endswith(".csv") and country_code in f and panel_date in f]
+    print(f"printing gdelt_files: {gdelt_files}")
     if gdelt_files:
         gdelt_path = Path(f"data/gdelt/{gdelt_files[0]}")
         news_df = pd.read_csv(gdelt_path)
@@ -216,6 +218,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
     newsint_column = f"{panel_date}_newsint"
     citations_column = f"{panel_date}_citations"
     urls_column = f"{panel_date}_article_urls"
+    conversation_column = f"{panel_date}_conversation"
 
     panel_df = _load_or_initialize_panel(
         panel,
@@ -253,7 +256,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
                 persona_state_cd = f"{state}-0{district_num}"
         # TEMP FIX in above lines!!!!!!!! -danielius
         # STEP 1: INTERPRET QUESTION & GENERATE THOUGHT PROCESS
-        system_prompt = str(persona.biography)
+        system_prompt = f"{str(persona.biography)} \n {str(persona.events_interpretation)}"
         conversation = [{"role": "system", "content": system_prompt}]
         first_prompt = generate_question(question_id, initial=True, district=persona_state_cd)
         first_response = send_message(first_prompt, conversation=conversation)
@@ -270,6 +273,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
             hashlib.sha256(bio.encode("utf-8")).digest(),
             byteorder="big"
         ) + int(panel_date)
+        seed %= 2**32
 
 
         # BIASED COIN FLIP (lambda effort) TO DETERMINE WHETHER RESPONDENT READS NEWS
@@ -365,6 +369,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
         second_response = send_message(second_prompt, conversation=conversation)
         # save the response in the dataframe
         panel_df.at[persona.Index, vote_column] = second_response
+        panel_df.at[persona.Index, conversation_column] = str(conversation)
         completed_count += 1
 
         if completed_count % CHECKPOINT_INTERVAL == 0:
@@ -414,7 +419,7 @@ def run_survey(question_id, panel, panel_date, attrition_rate=0.1, effort=0.5):
 def main():
     while True:
         try:
-            panel_date = (pd.to_datetime("12-05-2026", format="%d-%m-%Y").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            panel_date = (pd.to_datetime("12-09-2026", format="%d-%m-%Y").normalize() - pd.Timedelta(days=7)).strftime("%Y%m%d")
             print('starting survey 1')
             run_survey("us_midterms_turnout", "us_panel_active", panel_date=panel_date)
             print('starting survey 2')
